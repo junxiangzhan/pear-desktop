@@ -375,7 +375,10 @@ export default createPlugin<
         );
       };
 
+      // Muting only mutes the video element, and the copy would still be
+      // heard through the handover, so muted songs change with a plain cut
       const isReadyToCrossfade = () =>
+        !api.isMuted() &&
         !!transitionAudio &&
         transitionVideoID === currentVideoID &&
         transitionAudio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA &&
@@ -619,6 +622,9 @@ export default createPlugin<
       // A ramp (forward or back) is moving the gains, so the timeupdate
       // fallback must not start a fade-in of its own
       let ramping = false;
+      // The handover started but the copy is still silent while it is pulled
+      // in line; a song change now is a manual skip, not the handover's own
+      let aligning = false;
       const handOver = () => {
         const audio = transitionAudio!;
         const run = ++handoverRun;
@@ -689,6 +695,7 @@ export default createPlugin<
         );
         const alignStart = performance.now();
         let inLine = 0;
+        aligning = true;
         const align = () => {
           if (run !== handoverRun) return;
           const offset = audio.currentTime - songTime();
@@ -699,6 +706,7 @@ export default createPlugin<
             inLine >= ALIGN_HOLD_STEPS ||
             performance.now() - alignStart > alignFor
           ) {
+            aligning = false;
             audio.playbackRate = video.playbackRate;
             forwardClock = rampClock();
             step();
@@ -719,13 +727,16 @@ export default createPlugin<
         // Stops any ramp still running for the previous song; the video's
         // gain is then somewhere mid-ramp, so fade the new song in from 0
         const interruptedRamp = ramping;
+        // Skipped while the copy was still silent: crossfade like any skip
+        const handoverAudible = handedOver && !aligning;
         handoverRun++;
+        handedOver = false;
         ramping = false;
+        aligning = false;
         clearTimer(handoverTimeout);
         handoverGaveUpFor = undefined;
         resetSync();
-        if (handedOver) {
-          handedOver = false;
+        if (handoverAudible) {
           if (previous) fadeOut(previous);
         } else if (previous && isReadyToCrossfade()) {
           // Manual skip: the video has already switched, so hand over at once
